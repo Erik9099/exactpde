@@ -1,11 +1,11 @@
 # Roadmap
 
-## Done
-- Migrated from the closed SymPy PR (sympy/sympy#30739, fork commit 563c4b7) into a standalone package; `pdsolve` wraps SymPy's.
+*AI-generated and maintained (Claude).*
 
 ## Now
 1. **Verifier**: check a solution against the PDE and each condition, reporting residuals.
 2. **Bug**: internal names (`_Cond`) exposed in error messages.
+3. **Stability and resonance changes** under Decided below.
 
 ## Next
 - Exotic conditions: Robin, periodic, conditions at infinity.
@@ -20,6 +20,10 @@
 - Variable coefficients.
 - Rewriting the rest of SymPy's PDE module (first-order solvers, classification) inside the package.
 
+## Decided
+- Stability is no longer a hard error. Unstable problems are solved, with a warning when the series converges only for special data (with the condition on the data stated), and with the domain shrunk to where the series converges when the data are given explicitly.
+- Resonance: compatible data return the general solution with arbitrary constants; incompatible data raise.
+- `timelimit` argument on user-facing functions (0 = no limit).
+
 ## Open questions
-- Drop the stability requirement, and return general solutions with arbitrary constants for problems with infinitely many solutions? If so, the elliptic/parabolic/hyperbolic classification loses its main purpose.
-- Where resonance checking lives once there are several solvers.
+- Where resonance checking lives once there are several solvers. A general check isn't possible (it needs the eigenvalues, which are method-specific), but the compatibility test after detection can be shared.
