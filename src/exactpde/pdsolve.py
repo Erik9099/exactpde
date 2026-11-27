@@ -7,7 +7,7 @@ from sympy.solvers.deutils import _preprocess, ode_order
 from sympy.solvers.pde import pdsolve as _sympy_pdsolve
 
 from exactpde.parser import _BVP
-from exactpde.solvers import _SeparationOfVariables
+from exactpde.solvers.separation import _SeparationOfVariables
 
 _ICS_HINTS = ("default", "2nd_linear_constant_coeff_separable")
 

@@ -16,6 +16,14 @@ pdsolve(heat, u(x, t), ics={u(0, t): 0, u(L, t): 0, u(x, 0): x*(L - x)})
 
 Without `ics`, `pdsolve` behaves exactly like SymPy's.
 
+`checkpdesol` checks a solution against the PDE and each condition, symbolically where it can and numerically otherwise, within a total time limit:
+
+```python
+checkpdesol(heat, solution, ics=conditions)  # (True, [0, 0, 0, 4.82e-6])
+```
+
+The solution's domain must be given as a `Piecewise` (as `pdsolve`'s solutions are); otherwise it's checked everywhere.
+
 ## Install
 
 ```bash

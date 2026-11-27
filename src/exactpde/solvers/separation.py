@@ -1,7 +1,6 @@
-"""Solvers for parsed PDE problems."""
+"""Separation of variables and eigenfunction expansion."""
 from __future__ import annotations
-from abc import ABC, abstractmethod
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 
 from sympy.simplify import simplify  # type: ignore
 from sympy.core import Add, S
@@ -30,48 +29,9 @@ from sympy.polys.polytools import Poly, cancel, factor
 from sympy.polys.polyerrors import PolynomialError
 from sympy.polys.domains import ZZ, QQ
 
-from exactpde.parser import _BVP, _Cond
-
-
-@dataclass
-class _BVPSolver(ABC):
-    """
-    Abstract class for BVP solvers.
-
-    Child classes must implement two methods:
-        1. ``_matches`` checks if the ``BVP`` meets this solver's
-            requirements, without actually solving the problem.
-        2. ``_solve`` returns the solution of the problem.
-
-    """
-    bvp: _BVP
-    _matched: bool | None = field(default=None, init=False)
-
-    def matches(self):
-        """
-        Checks if the solver's requirements are met for this ``BVP``.
-
-        """
-        if self._matched is None:
-            self._matched = self._matches()
-        return self._matched
-
-    def solve(self):
-        """
-        Solves the given ``BVP`` if the solver's requirements are met.
-
-        """
-        if not self.matches():
-            raise ValueError(f"{type(self).__name__} does not apply to this BVP")
-        return self._solve()
-
-    @abstractmethod
-    def _matches(self):
-        """Without solving, checks if the BVP meets this solver's requirements."""
-
-    @abstractmethod
-    def _solve(self):
-        """Solves the current BVP, to be called only if _matched is true."""
+from exactpde.conditions import _Cond
+from exactpde.parser import _BVP
+from exactpde.solvers.base import _BVPSolver
 
 
 @dataclass
