@@ -5,6 +5,7 @@
 ## Now
 1. **Bug**: internal names (`_Cond`) exposed in error messages.
 2. **Stability and resonance changes** under Decided below.
+3. **Checker**: a wrong series can pass when the data's series converges slowly (failing test: "heat series, perturbed coefficients"); conditions on the boundary of an open domain (e.g. t = 0 for t > 0) should mean a one-sided limit (xfail test).
 
 ## Next
 - Exotic conditions: Robin, periodic, conditions at infinity.
