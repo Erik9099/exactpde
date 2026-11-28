@@ -5,7 +5,6 @@
 ## Now
 1. **Bug**: internal names (`_Cond`) exposed in error messages.
 2. **Stability and resonance changes** under Decided below.
-3. **Checker**: a wrong series can pass when the data's series converges slowly (failing test: "heat series, perturbed coefficients"); conditions on the boundary of an open domain (e.g. t = 0 for t > 0) should mean a one-sided limit (xfail test).
 
 ## Next
 - Exotic conditions: Robin, periodic, conditions at infinity.
@@ -21,6 +20,8 @@
 - Variable coefficients.
 - Rewriting the rest of SymPy's PDE module (first-order solvers, classification) inside the package.
 - Time limits on Windows and outside the main thread (run in a separate process); currently they're skipped there, with a warning.
+- `checkpdesol` option for how many series terms numeric checks use (now 64).
+- Checker: a quick numeric screen before the symbolic phase, which can only prove True, so that wrong solutions don't spend half the budget there.
 
 ## Decided
 - Stability is no longer a hard error. Unstable problems are solved, with a warning when the series converges only for special data (with the condition on the data stated), and with the domain shrunk to where the series converges when the data are given explicitly.
