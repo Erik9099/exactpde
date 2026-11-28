@@ -5,6 +5,7 @@
 ## Now
 1. **Bug**: internal names (`_Cond`) exposed in error messages.
 2. **Stability and resonance changes** under Decided below.
+3. **Survey** how other systems check a PDE solution against its conditions (Maple's `pdetest`, Maxima's `pdefourier`, SymPy, Sage), once Erik has verified the `checkpdesol` cases.
 
 ## Next
 - Exotic conditions: Robin, periodic, conditions at infinity.
