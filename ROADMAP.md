@@ -12,7 +12,7 @@
 - Inhomogeneous problems: source terms and inhomogeneous conditions.
 - Additional resonance checks (detectable cases currently let through).
 - Other solution methods beyond separation of variables (e.g. the Fokas method).
-- Checker speed: a series whose coefficient integrals can't be factored out of the summand (e.g. Aₙ cos ωₙt + Bₙ sin ωₙt) re-integrates them at every point; it times out on nonlinear PDEs, where the termwise shortcut doesn't apply.
+- `checkpdesol` speed: a series whose coefficient integrals can't be factored out of the summand (e.g. Aₙ cos ωₙt + Bₙ sin ωₙt) re-integrates them at every point; it times out on nonlinear PDEs, where the termwise shortcut doesn't apply.
 
 ## Later (need a thorough look at the mathematics first)
 - More independent variables.
@@ -21,7 +21,7 @@
 - Rewriting the rest of SymPy's PDE module (first-order solvers, classification) inside the package.
 - Time limits on Windows and outside the main thread (run in a separate process); currently they're skipped there, with a warning.
 - `checkpdesol` option for how many series terms numeric checks use (now 64).
-- Checker: a quick numeric screen before the symbolic phase, which can only prove True, so that wrong solutions don't spend half the budget there.
+- `checkpdesol`: a quick numeric screen before the symbolic phase, which can only prove True, so that wrong solutions don't spend half the budget there.
 
 ## Decided
 - Stability is no longer a hard error. Unstable problems are solved, with a warning when the series converges only for special data (with the condition on the data stated), and with the domain shrunk to where the series converges when the data are given explicitly.
