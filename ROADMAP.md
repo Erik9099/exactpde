@@ -13,6 +13,7 @@
 - Inhomogeneous problems: source terms and inhomogeneous conditions.
 - Additional resonance checks (detectable cases currently let through).
 - Other solution methods beyond separation of variables (e.g. the Fokas method).
+- Checker speed: a series whose coefficient integrals can't be factored out of the summand (e.g. Aₙ cos ωₙt + Bₙ sin ωₙt) re-integrates them at every point; it times out on nonlinear PDEs, where the termwise shortcut doesn't apply.
 
 ## Later (need a thorough look at the mathematics first)
 - More independent variables.
