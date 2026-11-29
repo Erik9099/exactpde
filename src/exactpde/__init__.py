@@ -1,5 +1,5 @@
 """Exact solutions of partial differential equations with conditions, built on SymPy."""
-from exactpde.checker import checkpdesol
+from exactpde.checkpdesol import checkpdesol
 from exactpde.pdsolve import pdsolve
 from exactpde.utils import timelimit
 

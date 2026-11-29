@@ -1,9 +1,10 @@
 """Checking a proposed solution against a PDE and its conditions."""
 from __future__ import annotations
 
+import math
 import random
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import mpmath
 from sympy import (Add, And, Derivative, Dummy, Eq, Expr, Float, Function, Integral, Lambda, Limit, Mul,
@@ -37,8 +38,13 @@ def checkpdesol(pde, sol, func=None, solve_for_func=True, ics=None, *, timelimit
     when the equation is linear and homogeneous. Anything left is checked
     numerically, at random points, with random values for parameters and
     random smooth functions in place of unspecified ones; a condition with data
-    on a series passes if the truncated series approaches the data. The
-    random draws are fixed, so results are reproducible.
+    on a series passes if the truncated series approaches the data, and a
+    limit of a series is taken by summing it at points approaching the
+    limit point. The random draws are fixed, so results are reproducible.
+
+    Numeric checks see only the first 64 terms of a series, so a convergent
+    series whose terms start shrinking only after that (such as a power
+    series in t, at large t) is reported as diverging.
 
     ``timelimit`` is the total time in seconds (0 means no limit): half for
     the symbolic checks, the rest for the numeric ones.
@@ -46,7 +52,8 @@ def checkpdesol(pde, sol, func=None, solve_for_func=True, ics=None, *, timelimit
     The solution's domain must be given as a ``Piecewise``, as ``pdsolve``'s
     solutions are; without one, the solution is checked everywhere. Each
     branch of a ``Piecewise`` is checked on its own region; continuity
-    between branches is not checked.
+    between branches is not checked. A condition imposed on the edge of an
+    open region, such as u(x, 0) for t > 0, means the limit from inside it.
 
     Examples
     ========
@@ -91,6 +98,7 @@ class _Item:
     symbolic_residual: object = None                # nonzero output of the symbolic check, reported on failure
     pending: list = field(default_factory=list)     # branch indices still undecided
     probes: list = field(default_factory=list)      # branch indices whose series still needs a convergence check
+    limit_forms: dict = field(default_factory=dict) # branch index -> expr, with one-sided limits on the region's edge
 
 
 @dataclass
@@ -111,6 +119,7 @@ def _check(pde, sol, func, solve_for_func, ics, seconds):
     pde_expr = pde.lhs - pde.rhs if isinstance(pde, Equality) else sympify(pde)
     if func is None:
         func = _unknown(pde_expr, sol)
+    _check_variables(pde_expr, sol, ics or {}, func)
     solution = _explicit(sol, func, solve_for_func)
     if solution is None:
         if ics is None:
@@ -119,11 +128,11 @@ def _check(pde, sol, func, solve_for_func, ics, seconds):
 
     items = [_Item(pde_expr, True, _is_linear_homogeneous(pde_expr, func))]
     for lhs, rhs in (ics or {}).items():
-        if not (sympify(lhs).has(func.func) or sympify(rhs).has(func.func)):
-            raise ValueError(f"the condition {lhs} = {rhs} doesn't involve {func.func}")
-        expr = _limits_at_infinity(sympify(lhs) - sympify(rhs), func)
+        expr = _limits_at_infinity(_derivatives_as_subs(sympify(lhs) - sympify(rhs), func), func)
         items.append(_Item(expr, False, _is_linear_homogeneous(expr, func), _fixed_values(expr, func)))
     problem = _setup(pde_expr, solution, ics or {}, func, items)
+    for item in items[1:]:
+        item.limit_forms = _open_boundary_forms(item, problem)
 
     symbolic_end = None if seconds is None else start + seconds / 2
     for index, item in enumerate(items):
@@ -149,6 +158,33 @@ def _unknown(pde_expr, sol):
         if isinstance(lhs, AppliedUndef):
             return lhs
         raise ValueError("we can't tell which function is the unknown; pass it as func")
+
+
+def _check_variables(pde_expr, sol, ics, func):
+    """
+    Raises ``ValueError`` unless the PDE and the solution use the unknown
+    only as ``func``, and each condition involves the unknown, keeping at
+    least one variable in place and fixing the others at values that don't
+    involve any variable (as in u(0, t) or u(x, oo)).
+
+    """
+    variables = func.args
+    sides = (sol.lhs, sol.rhs) if isinstance(sol, Equality) else (sympify(sol),)
+    for where, expr in [("PDE", pde_expr), *(("solution", side) for side in sides)]:
+        for call in expr.atoms(AppliedUndef):
+            if call.func == func.func and call.args != variables:
+                raise ValueError(f"the {where} uses {call}, but the unknown is {func}")
+    for lhs, rhs in ics.items():
+        condition = sympify(lhs) - sympify(rhs)
+        calls = [call for call in condition.atoms(AppliedUndef) if call.func == func.func]
+        if not calls:
+            raise ValueError(f"the condition {lhs} = {rhs} doesn't involve {func.func}")
+        for call in calls:
+            kept = [v for v, a in zip(variables, call.args) if a == v]
+            fixed_values = [a for v, a in zip(variables, call.args) if a != v]
+            if not kept or any(a.has(*variables) for a in fixed_values):
+                raise ValueError(f"in the condition {lhs} = {rhs}, {call} must keep at least one of the variables "
+                                 f"{variables} in place, and fix the rest at values that don't involve them")
 
 
 def _explicit(sol, func, solve_for_func):
@@ -207,6 +243,101 @@ def _fixed_values(expr, func):
     return fixed
 
 
+def _open_boundary_forms(item, problem):
+    """
+    By branch index: the item's expression with the unknown, wherever it is
+    imposed just outside the branch's region but on its edge (as t = 0 is
+    for t > 0), replaced by its one-sided limit from inside the region. Only
+    for branches where every such point is either in the region or on its
+    edge, with at least one on the edge.
+
+    """
+    forms = {}
+    for index, (_, region) in enumerate(problem.branches):
+        expr, on_edge = item.expr, False
+        for fixed in item.fixed:
+            if region.subs(fixed) is not S.false:
+                continue
+            direction = _side(region, fixed)
+            if direction is None:
+                break
+            ((variable, point),) = fixed.items()
+            expr, on_edge = _one_sided_limits(expr, problem.func, variable, point, direction), True
+        else:
+            if on_edge:
+                forms[index] = expr
+    return forms
+
+
+def _side(region, fixed):
+    """
+    For a single variable fixed at a finite point: "+" if ``region`` holds
+    just above the point, "-" if just below, else None.
+
+    """
+    if len(fixed) != 1:
+        return None
+    ((variable, point),) = fixed.items()
+    if point.is_infinite:
+        return None
+    step = Dummy("step", positive=True)
+    for direction, sign in (("+", 1), ("-", -1)):
+        near = region.xreplace({variable: point + sign * step})
+        if near is S.false:
+            continue
+        # what's left involving the step must still hold as the step shrinks to 0
+        if all(part.xreplace({step: S.Zero}) is not S.false for part in And.make_args(near) if part.has(step)):
+            return direction
+    return None
+
+
+def _one_sided_limits(expr, func, variable, point, direction):
+    """``expr`` with the unknown and its derivatives at ``variable`` = ``point`` as limits from ``direction``."""
+    position = func.args.index(variable)
+
+    def subs_as_limit(subs):
+        rest = {v: p for v, p in zip(subs.variables, subs.point) if v != variable}
+        inner = Subs(subs.expr, tuple(rest), tuple(rest.values())) if rest else subs.expr
+        return Limit(inner, variable, point, direction)
+
+    def call_as_limit(call):
+        if call.func != func.func or call.args[position] != point:
+            return call
+        moved = call.func(*(variable if i == position else a for i, a in enumerate(call.args)))
+        return Limit(moved, variable, point, direction)
+
+    expr = expr.replace(lambda e: isinstance(e, Subs) and e.has(func.func)
+                        and dict(zip(e.variables, e.point)).get(variable) == point, subs_as_limit)
+    return expr.replace(lambda e: isinstance(e, AppliedUndef), call_as_limit)
+
+
+def _for_branch(item, index):
+    """The item as checked on branch ``index``: with its one-sided limits there, if it has any."""
+    if index not in item.limit_forms:
+        return item
+    return replace(item, expr=item.limit_forms[index], linear_homogeneous=False)
+
+
+def _derivatives_as_subs(expr, func):
+    """
+    Rewrites a derivative of the unknown at a fixed point as a ``Subs``.
+    With a symbolic point L, SymPy turns u(x, t).diff(x).subs(x, L) into a
+    derivative in L of u(L, t), which would also differentiate any L
+    elsewhere in the solution; this rewrites it as the derivative in x,
+    evaluated at x = L.
+
+    """
+    def as_subs(derivative):
+        call = derivative.expr
+        fixed = {v: a for v, a in zip(func.args, call.args) if v != a}
+        renamed = {a: v for v, a in fixed.items() if a.is_Symbol}
+        variable_counts = [(renamed.get(v, v), count) for v, count in derivative.variable_count]
+        return Subs(Derivative(func, *variable_counts), tuple(fixed), tuple(fixed.values()))
+
+    return expr.replace(lambda e: isinstance(e, Derivative) and isinstance(e.expr, AppliedUndef)
+                        and e.expr.func == func.func and e.expr.args != func.args, as_subs)
+
+
 def _limits_at_infinity(expr, func):
     """Rewrites the unknown at an infinite point, e.g. u(x, oo), as a ``Limit``."""
     def as_limit(call):
@@ -228,7 +359,25 @@ def _limits_at_infinity(expr, func):
 def _substitute(expr, func, value):
     """``expr`` with the unknown replaced by ``value``, evaluating derivatives and substitutions, but not sums."""
     replaced = expr.replace(func.func, Lambda(func.args, value))
-    return replaced.replace(lambda e: isinstance(e, (Derivative, Subs)), lambda e: e.doit(deep=False))
+    replaced = replaced.replace(lambda e: isinstance(e, Derivative), lambda e: e.doit(deep=False))
+    return replaced.replace(lambda e: isinstance(e, Subs), _evaluate_subs)
+
+
+def _evaluate_subs(subs):
+    """
+    Evaluates a ``Subs`` by replacing its variables directly. SymPy's own
+    evaluation can try to solve equations inside an infinite sum, which is
+    slow. Direct replacement is wrong if a variable is also bound inside
+    (e.g. as a sum's index), or if an unevaluated derivative in it remains
+    (e.g. of an undefined function); then SymPy's evaluation is used.
+
+    """
+    mapping = dict(zip(subs.variables, subs.point))
+    bound = {v for e in subs.expr.atoms(Sum, Integral) for v in e.variables}
+    derivative_variables = {v for d in subs.expr.atoms(Derivative) for v in d.variables}
+    if (bound | derivative_variables) & set(mapping):
+        return subs.doit(deep=False)
+    return subs.expr.xreplace(mapping)
 
 
 def _is_linear_homogeneous(expr, func):
@@ -242,18 +391,25 @@ def _is_linear_homogeneous(expr, func):
 
 def _termwise_pieces(expression, variables):
     """
-    Splits ``expression`` into the pieces that a linear homogeneous equation
-    must satisfy one at a time: each term without a sum, and each sum's
-    summand times its outer factors, all stripped of factors constant in
-    ``variables``. Returns (piece, limits) pairs, where ``limits`` is the
-    sum's (index, lower, upper), or None for a term without a sum. Returns
-    None if a term combines sums in any other way.
+    Splits ``expression`` into pieces for a term-by-term check of a linear
+    homogeneous equation: all the terms without a sum together, and each
+    sum's summand times its outer factors, stripped of factors constant in
+    ``variables``. If every piece satisfies the equation, so does the whole
+    (when the series converges); the converse fails, since a series can
+    satisfy it without each term doing so. Returns (piece, limits) pairs,
+    where ``limits`` is the sum's (index, lower, upper), or None for the
+    terms without a sum. Returns None if there is no sum, or if a term
+    combines sums in any other way.
 
     """
+    if not expression.has(Sum):
+        return None
     pieces = []
+    plain_terms = [term for term in Add.make_args(expression) if not term.has(Sum)]
+    if plain_terms:
+        pieces.append((Add(*plain_terms), None))
     for term in Add.make_args(expression):
         if not term.has(Sum):
-            pieces.append((term.as_independent(*variables, as_Add=False)[1], None))
             continue
         factors = Mul.make_args(term)
         sums = [f for f in factors if isinstance(f, Sum)]
@@ -282,7 +438,7 @@ def _relevant_branches(item, problem):
         return list(range(len(problem.branches)))
     relevant = []
     for index, (_, region) in enumerate(problem.branches):
-        if And(*(region.subs(fixed) for fixed in item.fixed)) is not S.false:
+        if index in item.limit_forms or And(*(region.subs(fixed) for fixed in item.fixed)) is not S.false:
             relevant.append(index)
     return relevant
 
@@ -297,7 +453,7 @@ def _symbolic_phase(item, problem, seconds):
 
     def attempt():
         for index in list(item.pending):
-            residual = _symbolic_residual(item, problem.branches[index][0], problem)
+            residual = _symbolic_residual(_for_branch(item, index), problem.branches[index][0], problem)
             if residual == 0:
                 item.pending.remove(index)
             elif residual is not None and item.symbolic_residual is None:
@@ -314,10 +470,8 @@ def _symbolic_residual(item, expression, problem):
     """The item's residual, simplified when possible (0 if proven)."""
     func, variables = problem.func, problem.variables
     pieces = _termwise_pieces(expression, variables) if item.linear_homogeneous else None
-    if pieces is not None:
-        residuals = [_simplified(_substitute(item.expr, func, piece)) for piece, _ in pieces]
-        nonzero = [r for r in residuals if r != 0]
-        return Add(*nonzero) if nonzero else S.Zero
+    if pieces is not None and all(_simplified(_substitute(item.expr, func, piece)) == 0 for piece, _ in pieces):
+        return S.Zero
     residual = _substitute(item.expr, func, expression)
     if residual.has(Sum):
         return residual  # simplifying can't prove a series identity; kept to report if the item fails
@@ -332,7 +486,7 @@ def _numeric_phase(item, problem, seconds):
 
     def attempt():
         for index in item.pending:
-            outcomes.append(_numeric_branch(item, index, problem))
+            outcomes.append(_numeric_branch(_for_branch(item, index), index, problem))
         for index in item.probes:
             if _diverges(index, problem):
                 outcomes.append((False, oo))
@@ -358,7 +512,10 @@ def _numeric_branch(item, index, problem):
         return _numeric_limit(item, expression, region, problem)
     pieces = _termwise_pieces(expression, problem.variables) if item.linear_homogeneous else None
     if pieces is not None:
-        return _numeric_pieces(item, pieces, region, problem)
+        verdict, measure = _numeric_pieces(item, pieces, region, problem)
+        if verdict is True:
+            return verdict, measure
+        # otherwise undecided: a series can satisfy the equation without each term doing so
     if expression.has(Sum):
         return _numeric_series(item, expression, region, problem)
     return _numeric_whole(item, expression, region, problem)
@@ -406,7 +563,7 @@ def _numeric_series(item, expression, region, problem):
     """
     Checks the item on a series branch by truncating the series after more
     and more terms: the residual must shrink toward zero. Over a bounded
-    interval, the residual's size is measured by the integral of its square.
+    interval, the residual is measured by its averages against smooth bumps.
 
     """
     values, functions = problem.draws[0]
@@ -421,7 +578,7 @@ def _numeric_series(item, expression, region, problem):
     intervals = _intervals(condition, free)
     if len(free) == 1 and intervals[free[0]].inf.is_finite and intervals[free[0]].sup.is_finite:
         interval = intervals[free[0]]
-        errors = series.integral_errors(free[0], float(interval.inf), float(interval.sup), levels, problem.cache)
+        errors = series.averaged_errors(free[0], float(interval.inf), float(interval.sup), levels, problem.cache)
     else:
         errors = series.pointwise_errors(free, points, levels, problem.cache)
     if errors is None:
@@ -430,23 +587,29 @@ def _numeric_series(item, expression, region, problem):
 
 
 def _numeric_limit(item, expression, region, problem):
-    """Checks a condition at infinity, or another limit, by approaching the limit point."""
-    if expression.has(Sum):
-        return None, None
+    """
+    Checks a condition at infinity, or another limit, by approaching the
+    limit point. A series is summed at each approach point, and must have
+    settled there.
+
+    """
     values, functions = problem.draws[0]
     residual = _substitute(_concrete(item.expr, values, functions), problem.func,
                            _concrete(expression, values, functions))
     limits = list(residual.atoms(Limit))
     free = [v for v in problem.variables if not any(v in fixed for fixed in item.fixed)]
-    points = _sample_points(region.xreplace(values).xreplace({limit.args[1]: limit.args[2] for limit in limits}),
-                            free, [], 6, problem.rng)
+    closest = {limit.args[1]: _approach(limit, 2) for limit in limits}
+    points = _sample_points(region.xreplace(values).xreplace(closest), free, [], 6, problem.rng)
     if not points:
         return None, None
     sizes = []
     for step in range(3):
         approached = residual.xreplace({limit: limit.args[0].subs(limit.args[1], _approach(limit, step))
                                         for limit in limits})
-        size = _largest(approached, tuple(free), [tuple(point[v] for v in free) for point in points])
+        if approached.has(Sum):
+            size = _largest_settled(approached, free, points, problem.cache)
+        else:
+            size = _largest(approached, tuple(free), [tuple(point[v] for v in free) for point in points])
         if size is None:
             return None, None
         sizes.append(size)
@@ -456,17 +619,45 @@ def _numeric_limit(item, expression, region, problem):
     return _trend_verdict(errors), sizes[-1]
 
 
+def _largest_settled(expr, variables, points, cache):
+    """
+    Largest |expr| over ``points`` (in mpmath), for ``expr`` with series:
+    each is cut off after 64 terms, and must have settled by then, its last
+    32 terms changing it by less than 1e-9 of the size of its parts. None if
+    a series hasn't settled or can't be evaluated.
+
+    """
+    series = _Series.split(expr)
+    if series is None:
+        return None
+    largest = mpmath.mpf(0)
+    for point in points:
+        result = series.partial_sums(variables, point, (32, 64), cache)
+        if result is None:
+            return None
+        (earlier, later), _, size = result
+        if abs(later - earlier) > 1e-9 * size:
+            return None
+        largest = max(largest, abs(later))
+    return largest
+
+
 def _approach(limit, step):
     """The ``step``-th point (0, 1, 2) approaching the limit point of ``limit``."""
     _, _, point, direction = limit.args
     if point.is_infinite:
         return (-1 if point.is_extended_negative else 1) * 10 ** (step + 1)
     sign = -1 if str(direction) == "-" else 1
-    return point + sign * Float(10) ** (-2 * (step + 1))
+    return point + sign * Float(10) ** (-3 * (step + 1))
 
 
 def _diverges(index, problem):
-    """Whether the series in a branch clearly diverges somewhere in its region."""
+    """
+    Whether the series in a branch clearly diverges somewhere in its region:
+    its largest term grows from one block of terms to the next. Term sizes,
+    unlike the changes between partial sums, can't cancel out.
+
+    """
     expression, region = problem.branches[index]
     values, functions = problem.draws[0]
     variables = list(problem.variables)
@@ -478,9 +669,8 @@ def _diverges(index, problem):
         result = series.partial_sums(variables, point, (8, 16, 32, 64), problem.cache)
         if result is None:
             continue
-        sums, _ = result
-        increments = [abs(later - earlier) for earlier, later in zip(sums, sums[1:])]
-        if increments[-1] > 2 * increments[0] and increments[-1] > 1e-8 * (1 + abs(sums[0])):
+        sums, peaks, _ = result
+        if peaks[-1] > 2 * peaks[-2] and peaks[-1] > 1e-8 * (1 + abs(sums[0])):
             return True
     return False
 
@@ -594,49 +784,56 @@ class _Series:
             prepared.append((constant_at, _numeric_function((index, *variables), rest), lower, upper))
         return prepared
 
-    def integral_errors(self, variable, low, high, levels, cache):
+    def averaged_errors(self, variable, low, high, levels, cache):
         """
-        For each number of terms N in ``levels``: the square root of the
-        integral of |series|^2 over [low, high] (trapezoid rule), relative
-        to the same measure of the sum of the absolute values of its parts,
-        so that parts which cancel don't hide their size. None if evaluation
-        fails.
+        For each number of terms N in ``levels``: the largest, over a few
+        smooth bumps psi vanishing outside subintervals of [low, high], of
+        |integral of series * psi| relative to the integral of (sum of the
+        absolute values of its parts) * psi, by the trapezoid rule. However
+        slowly a correct series converges, its tail adds almost nothing to
+        these integrals, while an error in its first terms shows in full.
+        None if evaluation fails.
 
         """
         count = 16 * levels[-1] + 1
         step = (high - low) / (count - 1)
         grid = [low + step * j for j in range(count)]
-        weights = [step / 2 if j in (0, count - 1) else step for j in range(count)]
+        supports = ((0.02, 0.98), (0.05, 0.45), (0.3, 0.75), (0.55, 0.95))   # as fractions of [low, high]
+        bumps = [[_bump(z, low + (high - low) * start, low + (high - low) * end) for z in grid]
+                 for start, end in supports]
         finite = _numeric_function((variable,), self.finite)
         try:
-            totals = [finite(z) for z in grid]
-            sizes = [abs(v) for v in totals]
+            parts = [[finite(z) for z in grid]] + [[0j] * count for _ in self.sums]
             errors = []
             done = 0
             terms = self._terms((variable,), cache)
             for level in levels:
-                for constant_at, rest, lower, upper in terms:
+                for part, (constant_at, rest, lower, upper) in zip(parts[1:], terms):
                     for n in range(lower + done, lower + level):
                         if upper is not None and n > upper:
                             break
                         factor = constant_at(n)
                         if factor != 0:
                             for j, z in enumerate(grid):
-                                term = factor * rest(n, z)
-                                totals[j] += term
-                                sizes[j] += abs(term)
+                                part[j] += factor * rest(n, z)
                 done = level
-                errors.append(sum(w * abs(v) ** 2 for w, v in zip(weights, totals)) ** 0.5)
+                totals = [sum(values) for values in zip(*parts)]
+                sizes = [sum(abs(v) for v in values) for values in zip(*parts)]
+                relative = []
+                for bump in bumps:
+                    scale = sum(b * size for b, size in zip(bump, sizes))
+                    relative.append(0.0 if scale == 0 else abs(sum(b * v for b, v in zip(bump, totals))) / scale)
+                errors.append(max(relative))
         except (ArithmeticError, TypeError, ValueError):
             return None
-        scale = sum(w * size ** 2 for w, size in zip(weights, sizes)) ** 0.5
-        return [0.0 if scale == 0 else error / scale for error in errors]
+        return errors
 
     def partial_sums(self, variables, point, levels, cache):
         """
-        The series at ``point``, cut off after each number of terms in
-        ``levels``, and the sum of the absolute values of its parts at the
-        last cutoff (both in mpmath). None on failure.
+        At ``point``, for each number of terms in ``levels``: the series cut
+        off after that many terms, and its largest term since the previous
+        cutoff. Also the sum of the absolute values of its parts at the last
+        cutoff. All in mpmath; None on failure.
 
         """
         finite = lambdify(variables, self.finite, modules="mpmath")
@@ -647,20 +844,21 @@ class _Series:
             prepared.append((constant, index, lambdify((index, *variables), rest, modules="mpmath"), lower, upper))
         try:
             with mpmath.workdps(30):
-                total = mpmath.mpc(finite(*arguments))
-                size = abs(total)
-                sums, done = [], 0
+                parts = [mpmath.mpc(finite(*arguments))] + [mpmath.mpc(0)] * len(prepared)
+                sums, peaks, done = [], [], 0
                 for level in levels:
-                    for constant, index, evaluate, lower, upper in prepared:
+                    peak = mpmath.mpf(0)
+                    for part, (constant, index, evaluate, lower, upper) in enumerate(prepared, start=1):
                         for n in range(lower + done, lower + level):
                             if upper is not None and n > upper:
                                 break
                             term = _constant_value(cache, constant, index, n) * evaluate(n, *arguments)
-                            total += term
-                            size += abs(term)
+                            parts[part] += term
+                            peak = max(peak, abs(term))
                     done = level
-                    sums.append(total)
-                return sums, size
+                    sums.append(mpmath.fsum(parts))
+                    peaks.append(peak)
+                return sums, peaks, mpmath.fsum(abs(value) for value in parts)
         except (ArithmeticError, TypeError, ValueError, NameError):
             return None
 
@@ -671,10 +869,20 @@ class _Series:
             result = self.partial_sums(variables, point, levels, cache)
             if result is None:
                 return None
-            sums, scale = result
+            sums, _, scale = result
             for k, total in enumerate(sums):
                 worst[k] = max(worst[k], 0.0 if scale == 0 else float(abs(total) / scale))
         return worst
+
+
+def _bump(x, low, high):
+    """
+    exp(-1/(1 - s^2)), where s maps [low, high] onto [-1, 1], and 0 outside:
+    smooth, with every derivative 0 at low and high.
+
+    """
+    s = (2 * x - low - high) / (high - low)
+    return math.exp(-1 / (1 - s * s)) if abs(s) < 1 else 0.0
 
 
 def _additive_terms(expr):
@@ -699,39 +907,71 @@ def _constant_value(cache, constant, index, n):
 
 def _numeric_integrals(expr, pieces=2):
     """
-    ``expr`` with each integral over numeric limits replaced by its value,
-    computed by 8-point Gauss-Legendre quadrature on each of ``pieces`` - 1
-    equal subintervals (more pieces suit oscillating integrands, such as
-    sin(n x) for large n).
+    ``expr`` with each integral over numeric limits replaced by its value.
+
+    Finite intervals use 8-point Gauss-Legendre quadrature on equal
+    subintervals, starting from ``pieces`` - 1 of them (more suit oscillating
+    integrands, such as sin(n x) for large n) and doubling until two
+    successive estimates agree. Infinite intervals use mpmath's quadrature.
+    An integral whose estimates never agree is left unevaluated.
 
     """
-    # 8-point Gauss-Legendre rule on [-1, 1]: nodes are +-node, with the matching weight
-    nodes = (0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363)
-    weights = (0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763)
-
     def quadrature(integral):
         if len(integral.limits) != 1 or integral.function.has(Integral):
             return integral
         variable, low, high = integral.limits[0]
         if not (low.is_number and high.is_number) or integral.function.free_symbols - {variable}:
             return integral
+        if low.is_infinite or high.is_infinite:
+            integrand = lambdify(variable, integral.function, modules="mpmath")
+            with mpmath.workdps(15):
+                return sympify(mpmath.quad(integrand, [mpmath.mpf(float(low)), mpmath.mpf(float(high))]))
         integrand = _numeric_function((variable,), integral.function)
-        count = min(pieces, 66) - 1
-        width = (float(high) - float(low)) / count
-        total = 0
-        for piece in range(count):
-            middle = float(low) + width * (piece + 0.5)
-            for node, weight in zip(nodes, weights):
-                total += weight * (integrand(middle - node * width / 2) + integrand(middle + node * width / 2))
-        return sympify(total * width / 2)
+        count = max(min(pieces, 66) - 1, 1)
+        previous, _ = _gauss_legendre(integrand, float(low), float(high), count)
+        while count < 1024:
+            count *= 2
+            current, size = _gauss_legendre(integrand, float(low), float(high), count)
+            if abs(current - previous) <= 1e-9 * size:
+                return sympify(current)
+            previous = current
+        return integral
 
     return expr.replace(lambda e: isinstance(e, Integral), quadrature)
 
 
+def _gauss_legendre(integrand, low, high, count):
+    """
+    The integral of ``integrand`` over [low, high], and the integral of its
+    absolute value, by 8-point Gauss-Legendre quadrature on ``count`` equal
+    subintervals.
+
+    """
+    # 8-point Gauss-Legendre rule on [-1, 1]: nodes are +-node, with the matching weight
+    nodes = (0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363)
+    weights = (0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763)
+    width = (high - low) / count
+    total, size = 0, 0.0
+    for piece in range(count):
+        middle = low + width * (piece + 0.5)
+        for node, weight in zip(nodes, weights):
+            for value in (integrand(middle - node * width / 2), integrand(middle + node * width / 2)):
+                total += weight * value
+                size += weight * abs(value)
+    return total * width / 2, size * abs(width) / 2
+
+
 def _numeric_function(arguments, expr):
-    """A function of ``arguments`` computing ``expr`` as a complex number: with cmath, falling back to mpmath."""
-    fast = lambdify(arguments, expr, modules="cmath")
+    """
+    A function of ``arguments`` computing ``expr`` as a complex number: with
+    cmath, falling back to mpmath where cmath fails or lacks a function.
+
+    """
     precise = lambdify(arguments, expr, modules="mpmath")
+    try:
+        fast = lambdify(arguments, expr, modules="cmath")
+    except (KeyError, NotImplementedError, RecursionError):  # cmath's printer lacks Abs, and loops on a Float
+        fast = precise
 
     def evaluate(*values):
         try:

@@ -4,14 +4,15 @@ Exact solutions of partial differential equations with initial and boundary cond
 
 ```python
 from sympy import Eq, Function, symbols
-from exactpde import pdsolve
+from exactpde import checkpdesol, pdsolve
 
 x, t = symbols("x t")
 L, c = symbols("L c", positive=True)
 u = Function("u")
 
 heat = Eq(u(x, t).diff(t), c*u(x, t).diff(x, 2))
-pdsolve(heat, u(x, t), ics={u(0, t): 0, u(L, t): 0, u(x, 0): x*(L - x)})
+conditions = {u(0, t): 0, u(L, t): 0, u(x, 0): x*(L - x)}
+solution = pdsolve(heat, u(x, t), ics=conditions)
 ```
 
 Without `ics`, `pdsolve` behaves exactly like SymPy's.
@@ -19,7 +20,7 @@ Without `ics`, `pdsolve` behaves exactly like SymPy's.
 `checkpdesol` checks a solution against the PDE and each condition, symbolically where it can and numerically otherwise, within a total time limit:
 
 ```python
-checkpdesol(heat, solution, ics=conditions)  # (True, [0, 0, 0, 4.82e-6])
+checkpdesol(heat, solution, ics=conditions)  # (True, [0, 0, 0, 1.37e-10])
 ```
 
 The solution's domain must be given as a `Piecewise` (as `pdsolve`'s solutions are); otherwise it's checked everywhere.
