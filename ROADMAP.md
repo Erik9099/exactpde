@@ -26,6 +26,7 @@
 - `checkpdesol` speed: a coefficient integral that can't be factored out of the summand (e.g. inside Aₙ cos ωₙt + Bₙ sin ωₙt) is recomputed at every point; computing it once per n would fix that.
 - `checkpdesol` option for how many series terms numeric checks use (now 64).
 - `checkpdesol`: a quick numeric screen before the symbolic phase, which can only prove True, so that wrong solutions don't spend half the budget there.
+- `checkpdesol`: check jumps between the branches of a piecewise solution through an integral (weak) form of the PDE, which the user would have to supply; now only the inside of each branch is checked.
 
 ## Decided
 - Stability is no longer a hard error. Unstable problems are solved, with a warning when the series converges only for special data (with the condition on the data stated), and with the domain shrunk to where the series converges when the data are given explicitly.
