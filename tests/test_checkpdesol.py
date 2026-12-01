@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass
 
 import pytest
-from sympy import (Eq, Expr, Function, I, Integral, Limit, Piecewise, Rational, Sum, atan, conjugate, cos,
+from sympy import (Eq, Expr, Function, I, Integral, Limit, Piecewise, Rational, S, Sum, atan, conjugate, cos,
                    erf, exp, factorial, hermite, log, oo, pi, sech, sin, sinh, sqrt, symbols)
 from sympy.solvers.pde import checkpdesol as sympy_checkpdesol
 
@@ -29,6 +29,7 @@ class Case:
     solution: Eq
     conditions: dict
     expected: bool | None
+    numeric: int = 0        # for a True case, how many residuals checkpdesol may verify only numerically
 
 
 CASES = [
@@ -42,21 +43,21 @@ CASES = [
 
     Case("heat kernel", u(x, t).diff(t) - k*u(x, t).diff(x, 2),
          Eq(u(x, t), Piecewise((exp(-x**2/(4*k*t))/(2*sqrt(pi*k*t)), t > 0))),
-         {Limit(u(x, t), x, oo): 0, Limit(u(x, t), x, -oo): 0}, True),
+         {Limit(u(x, t), x, oo): 0, Limit(u(x, t), x, -oo): 0}, True, numeric=2),
     Case("heat kernel, wrong exponent", u(x, t).diff(t) - k*u(x, t).diff(x, 2),
          Eq(u(x, t), Piecewise((exp(-x**2/(2*k*t))/(2*sqrt(pi*k*t)), t > 0))),
          {Limit(u(x, t), x, oo): 0, Limit(u(x, t), x, -oo): 0}, False),
 
     Case("heat, error-function step", u(x, t).diff(t) - k*u(x, t).diff(x, 2),
          Eq(u(x, t), Piecewise((Rational(1, 2) + erf(x/sqrt(4*k*t))/2, t > 0))),
-         {Limit(u(x, t), x, -oo): 0, Limit(u(x, t), x, oo): 1}, True),
+         {Limit(u(x, t), x, -oo): 0, Limit(u(x, t), x, oo): 1}, True, numeric=2),
     Case("heat, error-function step, wrong limit", u(x, t).diff(t) - k*u(x, t).diff(x, 2),
          Eq(u(x, t), Piecewise((Rational(1, 2) + erf(x/sqrt(4*k*t))/2, t > 0))),
          {Limit(u(x, t), x, -oo): 0, Limit(u(x, t), x, oo): 0}, False),
 
     Case("heat, error-function step, initial step", u(x, t).diff(t) - k*u(x, t).diff(x, 2),
          Eq(u(x, t), Piecewise((Rational(1, 2) + erf(x/sqrt(4*k*t))/2, t > 0))),
-         {u(x, 0): Piecewise((0, x < 0), (1, True))}, True),
+         {u(x, 0): Piecewise((0, x < 0), (1, True))}, True, numeric=1),
     Case("heat, error-function step, reversed initial step", u(x, t).diff(t) - k*u(x, t).diff(x, 2),
          Eq(u(x, t), Piecewise((Rational(1, 2) + erf(x/sqrt(4*k*t))/2, t > 0))),
          {u(x, 0): Piecewise((1, x < 0), (0, True))}, False),
@@ -110,7 +111,7 @@ CASES = [
          Eq(u(x, t), 4*atan(exp(x - 3*t/5))), {Limit(u(x, t), x, -oo): 0, Limit(u(x, t), x, oo): 2*pi}, False),
 
     Case("cubic NLS bright soliton", I*u(x, t).diff(t) + u(x, t).diff(x, 2) + 2*conjugate(u(x, t))*u(x, t)**2,
-         Eq(u(x, t), a*sech(a*x)*exp(I*a**2*t)), {}, True),
+         Eq(u(x, t), a*sech(a*x)*exp(I*a**2*t)), {}, True, numeric=1),
     Case("cubic NLS bright soliton, wrong phase",
          I*u(x, t).diff(t) + u(x, t).diff(x, 2) + 2*conjugate(u(x, t))*u(x, t)**2,
          Eq(u(x, t), a*sech(a*x)*exp(-I*a**2*t)), {}, False),
@@ -174,7 +175,7 @@ CASES = [
     Case("heat kernel in three dimensions",
          u(x, y, z, t).diff(t) - k*(u(x, y, z, t).diff(x, 2) + u(x, y, z, t).diff(y, 2) + u(x, y, z, t).diff(z, 2)),
          Eq(u(x, y, z, t), Piecewise(((4*pi*k*t)**Rational(-3, 2)*exp(-(x**2 + y**2 + z**2)/(4*k*t)), t > 0))),
-         {Limit(u(x, y, z, t), x, oo): 0, Limit(u(x, y, z, t), y, -oo): 0}, True),
+         {Limit(u(x, y, z, t), x, oo): 0, Limit(u(x, y, z, t), y, -oo): 0}, True, numeric=2),
     Case("heat kernel in three dimensions, one-dimensional power",
          u(x, y, z, t).diff(t) - k*(u(x, y, z, t).diff(x, 2) + u(x, y, z, t).diff(y, 2) + u(x, y, z, t).diff(z, 2)),
          Eq(u(x, y, z, t), Piecewise(((4*pi*k*t)**Rational(-1, 2)*exp(-(x**2 + y**2 + z**2)/(4*k*t)), t > 0))),
@@ -218,7 +219,7 @@ CASES = [
     Case("heat series, arbitrary data", u(x, t).diff(t) - k*u(x, t).diff(x, 2),
          Eq(u(x, t), Piecewise((Sum(2/L*Integral(f(s)*sin(n*pi*s/L), (s, 0, L))*exp(-k*n**2*pi**2*t/L**2)
                                     * sin(n*pi*x/L), (n, 1, oo)), (x >= 0) & (x <= L) & (t >= 0)))),
-         {u(0, t): 0, u(L, t): 0, u(x, 0): f(x)}, True),
+         {u(0, t): 0, u(L, t): 0, u(x, 0): f(x)}, True, numeric=1),
 
     # Negated, the series sums to -f(x) at t = 0.
     Case("heat series, flipped sign", u(x, t).diff(t) - k*u(x, t).diff(x, 2),
@@ -249,7 +250,7 @@ CASES = [
     # into two x-derivatives, and Rodrigues' formula gives d^(2n)/dx^(2n) exp(-x^2) = H_(2n)(x) exp(-x^2).
     Case("heat, Hermite power series", u(x, t).diff(t) - u(x, t).diff(x, 2),
          Eq(u(x, t), Piecewise((Sum(t**n/factorial(n)*hermite(2*n, x)*exp(-x**2), (n, 0, oo)),
-                                (x >= -2) & (x <= 2) & (t >= 0) & (t <= Rational(1, 8))))), {}, True),
+                                (x >= -2) & (x <= 2) & (t >= 0) & (t <= Rational(1, 8))))), {}, True, numeric=1),
 
     # With w_n = 1 + 1/(n + 1)^2, the residual at t = 0 is (w_1 - w_0) H_2(x) exp(-x^2), not 0.
     Case("heat, Hermite power series, perturbed coefficients", u(x, t).diff(t) - u(x, t).diff(x, 2),
@@ -261,7 +262,7 @@ CASES = [
     Case("heat series, limit at infinite time", u(x, t).diff(t) - k*u(x, t).diff(x, 2),
          Eq(u(x, t), Piecewise((Sum(2/L*Integral(f(s)*sin(n*pi*s/L), (s, 0, L))*exp(-k*n**2*pi**2*t/L**2)
                                     * sin(n*pi*x/L), (n, 1, oo)), (x >= 0) & (x <= L) & (t >= 0)))),
-         {Limit(u(x, t), t, oo): 0}, True),
+         {Limit(u(x, t), t, oo): 0}, True, numeric=1),
 
     # W. E. Boyce, R. C. DiPrima and D. B. Meade, Elementary Differential Equations and Boundary Value Problems,
     # 11th ed. (2017), Section 10.8, Problem 8, p. 521, with a = pi. Separating variables as in that section gives
@@ -270,7 +271,7 @@ CASES = [
     Case("Laplace on a half-strip, decay at infinity", u(x, y).diff(x, 2) + u(x, y).diff(y, 2),
          Eq(u(x, y), Piecewise((Sum(2/pi*Integral(f(s)*sin(n*s), (s, 0, pi))*exp(-n*y)*sin(n*x), (n, 1, oo)),
                                 (x >= 0) & (x <= pi) & (y >= 0)))),
-         {u(0, y): 0, u(pi, y): 0, u(x, 0): f(x), Limit(u(x, y), y, oo): 0}, True),
+         {u(0, y): 0, u(pi, y): 0, u(x, 0): f(x), Limit(u(x, y), y, oo): 0}, True, numeric=2),
 
     # Adds sin(x) sinh(y), which solves the PDE and vanishes at x = 0, x = pi and y = 0, but grows without bound
     # as y -> oo.
@@ -286,7 +287,7 @@ CASES = [
                                 + Sum(2/L*Integral(f(s)*cos(n*pi*s/L), (s, 0, L))*exp(-k*n**2*pi**2*t/L**2)
                                       * cos(n*pi*x/L), (n, 1, oo)), (x >= 0) & (x <= L) & (t >= 0)))),
          {u(x, t).diff(x).subs(x, 0): 0, u(x, t).diff(x).subs(x, L): 0, u(x, 0): f(x),
-          Limit(u(x, t), t, oo): Integral(f(s), (s, 0, L))/L}, True),
+          Limit(u(x, t), t, oo): Integral(f(s), (s, 0, L))/L}, True, numeric=2),
 
     # The limit is the mean of f, which isn't 0 for typical data.
     Case("heat with insulated ends, limit 0", u(x, t).diff(t) - k*u(x, t).diff(x, 2),
@@ -333,8 +334,12 @@ CASES = [
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.name)
 def test_case(case):
-    verdict, residuals = checkpdesol(case.pde, case.solution, ics=case.conditions or None)
+    verdict, residuals = checkpdesol(case.pde, case.solution, ics=case.conditions or None, timelimit=60)
     assert verdict is case.expected, f"residuals: {residuals}"
+    if verdict is True:
+        residuals = residuals if isinstance(residuals, list) else [residuals]
+        numeric = [residual for residual in residuals if residual is not S.Zero]
+        assert len(numeric) <= case.numeric, f"verified only numerically: {numeric}"
 
 
 def test_without_ics_matches_sympy():

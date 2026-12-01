@@ -186,7 +186,7 @@ class _SeparationOfVariables(_BVPSolver):
 
         implicit_roots, explicit_roots = sift(sorted(Union.make_args(roots), key=str), lambda s: isinstance(s, ConditionSet), binary=True)
         if implicit_roots:
-            raise NotImplementedError(f"implicit eigenvalue roots are not yet implemented; found {implicit_roots}")
+            raise NotImplementedError("we can't find this problem's eigenvalues in closed form yet")
 
         for mu_n in self.find_mu_values(Union(*explicit_roots)):
             eigenvalue = lamda.subs(mu, mu_n)

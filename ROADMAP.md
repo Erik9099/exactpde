@@ -3,15 +3,12 @@
 *AI-generated and maintained (Claude).*
 
 ## Now
-1. **Bug**: internal names (`_Cond`) exposed in error messages.
-2. **Stability and resonance changes** under Decided below.
-3. **Survey** how other systems check a PDE solution against its conditions: Maple's `pdetest`, the literature on random-point identity testing, and the checks used for numerical solvers.
+1. **Stability and resonance changes** under Decided below, including resonant cases currently let through.
 
 ## Short-Term
 - Exotic conditions: Robin, periodic, conditions at infinity.
 - Implicit eigenvalues (no closed form, e.g. tan μL = 2Aμ/D).
 - Inhomogeneous problems: source terms and inhomogeneous conditions.
-- Additional resonance checks (detectable cases currently let through).
 - Other solution methods beyond separation of variables (e.g. the Fokas method).
 
 ## Long-Term
@@ -25,6 +22,7 @@
 - Time limits on Windows and outside the main thread (run in a separate process); currently they're skipped there, with a warning.
 - `checkpdesol` speed: a coefficient integral that can't be factored out of the summand (e.g. inside Aₙ cos ωₙt + Bₙ sin ωₙt) is recomputed at every point; computing it once per n would fix that.
 - `checkpdesol` option for how many series terms numeric checks use (now 64).
+- `checkpdesol`: re-check failing points at higher precision before returning False. At 30 digits, roundoff makes the correct sine-Gordon kink fail whenever the symbolic phase doesn't prove it.
 - `checkpdesol`: a quick numeric screen before the symbolic phase, which can only prove True, so that wrong solutions don't spend half the budget there.
 - `checkpdesol`: check jumps between the branches of a piecewise solution through an integral (weak) form of the PDE, which the user would have to supply; now only the inside of each branch is checked.
 

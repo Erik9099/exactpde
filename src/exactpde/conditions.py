@@ -53,9 +53,9 @@ class _Cond:
 
         """
         if unknown_val.has(unknown.func):
-            raise NotImplementedError(f"{cond_lhs} = {unknown_val} relates the unknown to itself (eg. periodic), which is not yet supported")
+            raise NotImplementedError(f"we can't handle conditions relating the unknown to itself (eg. periodic) yet; received {cond_lhs} = {unknown_val}")
         if isinstance(cond_lhs, Limit):
-            raise NotImplementedError(f"limits are not currently supported; received {cond_lhs}")
+            raise NotImplementedError(f"we can't handle conditions with limits yet; received {cond_lhs} = {unknown_val}")
 
         if isinstance(cond_lhs, Subs):
             if len(cond_lhs.variables) != 1:
@@ -63,7 +63,7 @@ class _Cond:
             (var,), (var_val,) = cond_lhs.variables, cond_lhs.point
             cond_derivative = cond_lhs.expr
             if not isinstance(cond_derivative, Derivative):
-                raise ValueError(f"unrecognized condition: {cond_lhs}")
+                raise ValueError(f"we can't interpret this condition; received {cond_lhs} = {unknown_val}")
             base, diff = cond_derivative.expr, cond_derivative.derivative_count
             if set(cond_derivative.variables) != {var}:
                 raise ValueError(f"{cond_lhs} differentiates in the wrong variable")
@@ -73,7 +73,7 @@ class _Cond:
             if isinstance(cond_lhs, Derivative):
                 base, diff = cond_lhs.expr, cond_lhs.derivative_count
                 if len(set(cond_lhs.variables)) != 1:
-                    raise ValueError(f"mixed derivatives not supported: {cond_lhs}")
+                    raise ValueError(f"we can't handle mixed derivatives in conditions yet; received {cond_lhs}")
                 (diff_var,) = cond_lhs.variables
             else:
                 base, diff = cond_lhs, 0
@@ -86,7 +86,7 @@ class _Cond:
                 raise ValueError(f"{cond_lhs} differentiates in the wrong variable")
 
         if var_val.is_infinite or unknown_val.is_infinite:
-            raise NotImplementedError("conditions involving infinity are not currently supported")
+            raise NotImplementedError(f"we can't handle conditions at infinity yet; received {cond_lhs} = {unknown_val}")
         if base.func != unknown.func:
             raise ValueError(f"{cond_lhs} is not a condition on {unknown.func}")
         if unknown_val.has(var):

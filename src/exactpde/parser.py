@@ -105,7 +105,7 @@ class _BVP(ABC):
             if var.is_rational:
                 raise ValueError(f"{var} must be a continuous variable")
             if var.is_real is False:
-                raise NotImplementedError(f"{var} must be real, complex variables are not yet implemented")
+                raise NotImplementedError(f"we can't handle complex variables yet; received {var}")
 
     @staticmethod
     def find_coefficients(pde_expr, unknown):
@@ -141,9 +141,9 @@ class _BVP(ABC):
         )
 
         if any(coeff.has(unknown.func) for coeff in coeffs.values()):
-            raise NotImplementedError(f"received {pde_expr} = 0, which is not linear in {unknown}")
+            raise NotImplementedError(f"we can't handle PDEs that aren't linear in {unknown} yet; received {pde_expr} = 0")
         if any(coeff.has(x, y) for name, coeff in coeffs.items() if name != "c"):
-            raise NotImplementedError(f"received {pde_expr} = 0, which does not have constant coefficients")
+            raise NotImplementedError(f"we can't handle PDEs with non-constant coefficients yet; received {pde_expr} = 0")
 
         leading_terms = ["u_xx", "u_yy", "u_xy"]
         complex_leading_terms = [coeffs[term] for term in leading_terms if coeffs[term].is_real is False]
@@ -178,7 +178,7 @@ class _BVP(ABC):
         if x_order == 0 or y_order == 0:
             raise ValueError("expected a PDE, received an ODE")
         if x_order < 2 and y_order < 2:
-            raise NotImplementedError("expected a second derivative in at least one variable")
+            raise NotImplementedError(f"we can't handle PDEs without a second derivative in {x} or {y} yet")
         return {x: x_order, y: y_order}
 
     @staticmethod
@@ -197,7 +197,7 @@ class _BVP(ABC):
             return _HyperbolicBVP
         if discriminant.is_nonpositive:
             return _EllipticBVP
-        raise ValueError(f"failed to classify the PDE due to ambiguous sign of the discriminant {discriminant}; declare the coefficients' signs")
+        raise ValueError(f"we can't classify the PDE, since the sign of its discriminant {discriminant} is unknown; declare the coefficients' signs")
 
     @staticmethod
     @abstractmethod
@@ -228,7 +228,7 @@ class _BVP(ABC):
 
         for var in unknown.args:
             if len(conds[var]) > orders[var]:
-                raise ValueError(f"too many conditions given for {var}; expected at most {orders[var]} conditions, received {conds[var]}")
+                raise ValueError(f"too many conditions in {var}: at most {orders[var]} allowed, received {[cond.eval(unknown) for cond in conds[var]]}")
             if any(cond.diff >= orders[var] for cond in conds[var]):
                 raise ValueError(f"conditions in {var} may only fix derivatives of order below {orders[var]}, as higher ones are already determined by the PDE")
 
@@ -307,7 +307,7 @@ class _BVP(ABC):
         if len(fixed_points) == 2:
             start, end = Min(*fixed_points), Max(*fixed_points)
             if isinstance(start, Min):
-                raise ValueError(f"cannot order the points {fixed_points}")
+                raise ValueError(f"we can't order the points {fixed_points}")
             return Interval(start, end)
 
         (start,) = fixed_points
@@ -317,7 +317,7 @@ class _BVP(ABC):
             return Interval(start, S.Infinity)
         if direction.is_nonpositive:
             return Interval(-S.Infinity, start)
-        raise ValueError(f"cannot tell the sign of {direction}, which decides whether the solution holds above or below {start}; declare the coefficients' signs")
+        raise ValueError(f"we can't tell the sign of {direction}, which decides whether the solution holds above or below {start}; declare the coefficients' signs")
 
 class _EllipticBVP(_BVP):
     """
@@ -342,7 +342,7 @@ class _EllipticBVP(_BVP):
         domains = {}
         for var, other_var in ((x, y), (y, x)):
             if not _BVP.can_be_spatial(conds[var]):
-                raise ValueError(f"elliptic PDEs cannot accept multiple conditions fixing {var} at a single point; received {conds[var]}")
+                raise ValueError(f"elliptic PDEs cannot accept multiple conditions fixing {var} at a single point; received {[cond.eval(unknown) for cond in conds[var]]}")
 
             conds[var] = _BVP.fill_bcs(conds[var], var, other_var, new_func)
             domains[var] = _BVP.parse_interval(conds[var])
@@ -373,7 +373,7 @@ class _ParabolicBVP(_BVP):
 
         """
         if coeffs["u_xy"] != 0: # means that coeffs["u_yy"] != 0 too
-            raise NotImplementedError("parabolic PDEs with a mixed derivative are not yet supported")
+            raise NotImplementedError("we can't handle parabolic PDEs with a mixed derivative yet")
 
         (space_var,) = [var for var in conds if orders[var] == 2]
         (time_var,) = [var for var in conds if orders[var] == 1]
@@ -442,7 +442,7 @@ class _HyperbolicBVP(_BVP):
             if not space_vars:
                 raise ValueError(f"conditions at a single point in both {x} and {y} overdetermine the problem")
             if len(space_vars) == 2:
-                raise ValueError(f"cannot tell which variable is spatial; give two conditions in either {x} or {y}")
+                raise ValueError(f"we can't tell which variable is spatial; give two conditions in either {x} or {y}")
 
         (space_var,) = space_vars
         (time_var,) = (var for var in conds if var != space_var)

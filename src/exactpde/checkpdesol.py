@@ -399,7 +399,8 @@ def _termwise_pieces(expression, variables):
     satisfy it without each term doing so. Returns (piece, limits) pairs,
     where ``limits`` is the sum's (index, lower, upper), or None for the
     terms without a sum. Returns None if there is no sum, or if a term
-    combines sums in any other way.
+    isn't a single sum over one index times factors without sums (as in a
+    product of two sums, or a double sum).
 
     """
     if not expression.has(Sum):
@@ -419,9 +420,27 @@ def _termwise_pieces(expression, variables):
         others = [f for f in factors if f is not series]
         if any(f.has(Sum) for f in others) or any(bound.has(*variables) for bound in series.limits[0][1:]):
             return None
-        piece = (Mul(*others) * series.function).as_independent(*variables, as_Add=False)[1]
-        pieces.append((piece, series.limits[0]))
+        index, lower, upper = series.limits[0]
+        integer_index = _integer_index(index, lower)
+        summand = series.function.xreplace({index: integer_index})
+        piece = (Mul(*others) * summand).as_independent(*variables, as_Add=False)[1]
+        pieces.append((piece, (integer_index, lower, upper)))
     return pieces
+
+
+def _integer_index(index, lower):
+    """
+    ``index`` if it is declared an integer; otherwise an integer to stand
+    for it, positive or nonnegative when its lower limit ``lower`` says so.
+
+    """
+    if index.is_integer:
+        return index
+    if (lower - 1).is_nonnegative:
+        return Dummy(index.name, integer=True, positive=True)
+    if lower.is_nonnegative:
+        return Dummy(index.name, integer=True, nonnegative=True)
+    return Dummy(index.name, integer=True)
 
 
 def _simplified(expr):

@@ -105,18 +105,19 @@ def pdsolve(eq, func=None, hint="default", dict=False, solvefun=None, ics=None, 
         return _sympy_pdsolve(eq, func, hint=hint, dict=dict, solvefun=solvefun, **kwargs)
 
     if hint not in _ICS_HINTS:
-        raise NotImplementedError(f"hint {hint!r} is not supported together with ics")
+        raise NotImplementedError(f"we can't use hints together with ics yet; received hint={hint!r}")
     if solvefun is None:
         solvefun = Function("F")
     if isinstance(eq, Equality):
         eq = eq.lhs - eq.rhs
     eq, func = _preprocess(eq, func)
     if len(func.args) != 2:
-        raise NotImplementedError("only PDEs in two independent variables are supported")
-    if ode_order(eq, func) != 2:
-        raise NotImplementedError("ics are only supported for second-order PDEs")
+        raise NotImplementedError(f"we can't yet handle ics unless the unknown has two variables; received {func}")
+    order = ode_order(eq, func)
+    if order != 2:
+        raise NotImplementedError(f"we can't yet handle ics for PDEs of order {order}; received {eq} = 0")
 
     solver = _SeparationOfVariables(_BVP.from_input(expand(eq), func, ics, solvefun))
     if not solver.matches():
-        raise NotImplementedError(f"cannot solve {eq} with the given conditions")
+        raise NotImplementedError(f"we can't solve this problem yet; received {eq} = 0 with ics={ics}")
     return Eq(func, solver.solve())
